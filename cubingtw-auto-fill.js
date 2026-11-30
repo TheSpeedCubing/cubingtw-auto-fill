@@ -45,6 +45,13 @@ async function checkFirstEvent(page) {
 
 const REFRESH_LEAD_MS = 10 * 1000;
 
+// the page may still show the previous "額滿" around the (re)open time, so don't trust it until this long after
+const FULL_GRACE_MS = 5 * 1000;
+
+// refresh without delay around the (re)open time, then slow down
+const FAST_REFRESH_MS = 60 * 1000;
+const SLOW_REFRESH_INTERVAL_MS = 5 * 1000;
+
 function formatTaiwanTime(date) {
     return new Intl.DateTimeFormat('en-TW', {
         timeZone: 'Asia/Taipei',
@@ -69,6 +76,14 @@ function parsePeriod(text) {
         return null;
     }
     return { start: dates[0], end: dates[1] ?? null };
+}
+
+// "報名人數額滿" / "重新報名人數額滿", shown before a reopen as well, so it only counts once registration has started
+async function isFull(page, start) {
+    if (start && Date.now() < start.getTime() + FULL_GRACE_MS) {
+        return false;
+    }
+    return await page.locator('button.disabled', {hasText: "人數額滿"}).count() > 0;
 }
 
 async function getRegistrationPeriod(page, url) {
@@ -99,7 +114,9 @@ async function sleepUntil(time) {
     }
 }
 
-async function waitUntilValid(page, url) {
+// true: registration available, false: registration is full or has ended
+async function waitUntilValid(page, url, { start, end }) {
+    const fastUntil = (start ? Math.max(start.getTime(), Date.now()) : Date.now()) + FAST_REFRESH_MS;
     let i = 1;
     while (true) {
         const taiwanTime = formatTaiwanTime(new Date());
@@ -110,7 +127,18 @@ async function waitUntilValid(page, url) {
         console.log("result: " + (canSelect ? "registration available." : "redirected to /registration"));
       
         if (canSelect) {  
-            return;
+            return true;
+        }
+        if (await isFull(page, start)) {
+            console.log("registration is full.");
+            return false;
+        }
+        if (end && end.getTime() <= Date.now()) {
+            console.log(`registration has closed. (ended at ${formatTaiwanTime(end)})`);
+            return false;
+        }
+        if (Date.now() >= fastUntil) {
+            await page.waitForTimeout(SLOW_REFRESH_INTERVAL_MS);
         }
         i++;
     }
@@ -135,6 +163,11 @@ async function waitUntilValid(page, url) {
         }
 
         const start = period.start;
+        if (await isFull(page, start)) {
+            console.log("registration is full.");
+            await browser.close();
+            return;
+        }
         if (start) {
             const refreshAt = start.getTime() - REFRESH_LEAD_MS;
             console.log(`${period.reopen ? "registration reopens" : "registration starts"} at ${formatTaiwanTime(start)}`);
@@ -146,7 +179,10 @@ async function waitUntilValid(page, url) {
             console.log("cannot parse registration time, start refreshing now.");
         }
 
-        await waitUntilValid(page, url);
+        if (!await waitUntilValid(page, url, period)) {
+            await browser.close();
+            return;
+        }
 
         if (!competitor.new) {
             await fillField(page, "fill", 'input[id^="WCAID_input_"]', competitor.wcaid);
