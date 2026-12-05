@@ -1,14 +1,78 @@
 import { chromium } from "playwright";
 import fs from "fs";
+import readline from "readline/promises";
+import { parseArgs } from "util";
 
-const config = JSON.parse(fs.readFileSync("config.json", "utf-8"));
+const USAGE = `Usage: node cubingtw-auto-fill.js [options]
+
+Options:
+  -c, --config <file>     config file (default: config.json)
+  -e, --event <id>        override "event" in the config
+  -a, --autosubmit <sec>  override "autosubmit_delay" in the config (-1: don't click Send)
+      --headless          run without a browser window
+                          (default on Linux when there is no display)
+      --dry-run           stop at the preview, never click Send
+  -h, --help              show this help
+
+Exit codes: 0 done, 1 error, 2 registration is full or has closed, 3 not sent`;
+
+const EXIT_ERROR = 1;
+const EXIT_UNAVAILABLE = 2;
+const EXIT_NOT_SENT = 3;
+
+let args;
+try {
+    ({ values: args } = parseArgs({
+        options: {
+            config: { type: "string", short: "c", default: "config.json" },
+            event: { type: "string", short: "e" },
+            autosubmit: { type: "string", short: "a" },
+            headless: { type: "boolean" },
+            "dry-run": { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+        },
+    }));
+} catch (err) {
+    console.error(`${err.message}\n\n${USAGE}`);
+    process.exit(EXIT_ERROR);
+}
+if (args.help) {
+    console.log(USAGE);
+    process.exit(0);
+}
+
+const config = JSON.parse(fs.readFileSync(args.config, "utf-8"));
+if (args.event) {
+    config.event = args.event;
+}
+if (!config.event) {
+    console.error(`"event" is missing, set it in ${args.config} or pass --event`);
+    process.exit(EXIT_ERROR);
+}
 
 const competitor = config.competitor;
 
 // seconds to wait after the preview shows up before clicking "報名送出 Send！", -1 to disable
-const AUTOSUBMIT_DELAY = Number(config.autosubmit_delay ?? -1);
+const AUTOSUBMIT_DELAY = Number(args.autosubmit ?? config.autosubmit_delay ?? -1);
 if (Number.isNaN(AUTOSUBMIT_DELAY)) {
-    throw new Error("autosubmit_delay must be a number of seconds, or -1 to disable");
+    console.error("autosubmit_delay must be a number of seconds, or -1 to disable");
+    process.exit(EXIT_ERROR);
+}
+
+const DRY_RUN = Boolean(args["dry-run"]);
+const HAS_DISPLAY = process.platform !== "linux" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+const HEADLESS = args.headless || !HAS_DISPLAY;
+
+// without a window nobody can click Send, so ask in the terminal instead
+const CONFIRM_IN_TERMINAL = HEADLESS && AUTOSUBMIT_DELAY < 0 && !DRY_RUN;
+if (CONFIRM_IN_TERMINAL && !process.stdin.isTTY) {
+    console.error("running headless without a terminal: pass --autosubmit <sec> (or --dry-run), nobody can click Send");
+    process.exit(EXIT_ERROR);
+}
+
+async function printText(locator, title) {
+    const text = (await locator.innerText()).split("\n").map(line => line.trim()).filter(Boolean);
+    console.log(`----- ${title} -----\n${text.join("\n")}\n${"-".repeat(title.length + 12)}`);
 }
 
 async function fillField(page, type, selector, value) {
@@ -145,12 +209,19 @@ async function waitUntilValid(page, url, { start, end }) {
 }
 
 (async () => {
-    const browser = await chromium.launch({ headless: false });
+    console.log(`event: ${config.event}, ${HEADLESS ? "headless" : "with browser window"}` +
+        (DRY_RUN ? ", dry run" : AUTOSUBMIT_DELAY >= 0 ? `, auto submit after ${AUTOSUBMIT_DELAY}s` : ""));
+
+    const browser = await chromium.launch({ headless: HEADLESS });
     const context = await browser.newContext({ 
-        viewport: null,
+        viewport: HEADLESS ? undefined : null,
         serviceWorkers: 'block'
     });
     const page = await context.newPage();
+
+    let exitCode = 0;
+    // with a window, leave the browser open so the page can be checked or finished by hand
+    let keepOpen = false;
 
     try {
         const url = `https://cubing-tw.net/event/${config.event}/registration/select`;
@@ -158,14 +229,14 @@ async function waitUntilValid(page, url, { start, end }) {
         const period = await getRegistrationPeriod(page, `https://cubing-tw.net/event/${config.event}/registration`);
         if (period.closed || (period.end && period.end.getTime() <= Date.now())) {
             console.log("registration has closed." + (period.end ? ` (ended at ${formatTaiwanTime(period.end)})` : ""));
-            await browser.close();
+            exitCode = EXIT_UNAVAILABLE;
             return;
         }
 
         const start = period.start;
         if (await isFull(page, start)) {
             console.log("registration is full.");
-            await browser.close();
+            exitCode = EXIT_UNAVAILABLE;
             return;
         }
         if (start) {
@@ -180,7 +251,7 @@ async function waitUntilValid(page, url, { start, end }) {
         }
 
         if (!await waitUntilValid(page, url, period)) {
-            await browser.close();
+            exitCode = EXIT_UNAVAILABLE;
             return;
         }
 
@@ -213,27 +284,65 @@ async function waitUntilValid(page, url, { start, end }) {
             ];
         }
 
-        await Promise.all([
-            ...fields.map(f => fillField(page, f.type, f.selector, f.value)),
-            checkFirstEvent(page),
-        ]);
+        // one at a time: filling in parallel sends typed text to whichever field has focus, and clicks can cancel each other
+        for (const f of fields) {
+            await fillField(page, f.type, f.selector, f.value);
+        }
+        await checkFirstEvent(page);
 
         await page.click('#BTN_Preview');
         console.log("Preview");
 
+        keepOpen = !HEADLESS;
+
+        // the preview (with the token Send needs) is loaded by ajax after the modal opens
+        await page.waitForSelector('#Preview_main #modal_form_token', {state: "attached"});
+        await page.waitForSelector('#BTN_Send', {state: "visible"});
+        await printText(page.locator('#Preview_main'), "preview");
+
+        if (DRY_RUN) {
+            console.log("dry run: Send was not clicked.");
+            exitCode = EXIT_NOT_SENT;
+            return;
+        }
         if (AUTOSUBMIT_DELAY >= 0) {
-            // the preview (with the token Send needs) is loaded by ajax after the modal opens
-            await page.waitForSelector('#Preview_main #modal_form_token', {state: "attached"});
-            await page.waitForSelector('#BTN_Send', {state: "visible"});
             console.log(`auto submit in ${AUTOSUBMIT_DELAY} second(s)...`);
             await page.waitForTimeout(AUTOSUBMIT_DELAY * 1000);
-            await page.click('#BTN_Send');
-            console.log("Send");
+        } else if (CONFIRM_IN_TERMINAL) {
+            const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+            const answer = await rl.question("send this registration? type y to send: ");
+            rl.close();
+            if (answer.trim().toLowerCase() !== "y") {
+                console.log("not sent.");
+                exitCode = EXIT_NOT_SENT;
+                return;
+            }
+        } else {
+            console.log("check the preview and click Send in the browser window.");
+            return;
         }
+
+        const before = page.url();
+        await page.click('#BTN_Send');
+        console.log("Send");
+
+        // wait for the result: either a new page or the preview modal going away
+        await Promise.race([
+            page.waitForURL(u => u.toString() !== before, {timeout: 20 * 1000}),
+            page.locator('#BTN_Send').waitFor({state: "hidden", timeout: 20 * 1000}),
+        ]).catch(() => console.log("no response to Send within 20 seconds."));
+        await page.waitForLoadState("load").catch(() => {});
+        console.log(`result page: ${page.url()}`);
+        await printText(page.locator('body'), "result");
         console.log("DONE!");
     } catch (err) {
         console.error("ERROR：", err);
+        exitCode = EXIT_ERROR;
+        keepOpen = !HEADLESS;
     } finally {
-        // await browser.close();
+        if (!keepOpen) {
+            await browser.close();
+        }
+        process.exitCode = exitCode;
     }
 })();

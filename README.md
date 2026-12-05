@@ -7,12 +7,13 @@
 ### Requirements
 
 - Node.js 18+
+- Windows, macOS or Linux (a desktop is not required on Linux, see [Linux / headless](#linux--headless))
 
 ### Steps
 
 1. Clone this repository:
     ```bash
-    git clone https://github.com/speedcubing-top/cubingtw-auto-fill.git
+    git clone https://github.com/TheSpeedCubing/cubingtw-auto-fill.git
     cd cubingtw-auto-fill
     ```
 
@@ -20,6 +21,10 @@
     ```bash
     npm install
     npx playwright install chromium
+    ```
+    On Linux, install the libraries Chromium needs as well (uses `sudo`):
+    ```bash
+    npx playwright install --with-deps chromium
     ```
 3. Configuration File:
     ```bash
@@ -75,6 +80,44 @@
     node cubingtw-auto-fill.js
     ```
     The script reads the registration start time from the event's `/registration` page, waits until 10 seconds before it, then keeps reloading until registration opens.  
-    If the page shows a reopen date, its start time is used instead.
+    If the page shows a reopen date, its start time is used instead.  
+    It stops when registration is full or has closed.
+
+### Options
+
+```
+node cubingtw-auto-fill.js [options]
+
+  -c, --config <file>     config file (default: config.json)
+  -e, --event <id>        override "event" in the config
+  -a, --autosubmit <sec>  override "autosubmit_delay" in the config (-1: don't click Send)
+      --headless          run without a browser window
+                          (default on Linux when there is no display)
+      --dry-run           stop at the preview, never click Send
+  -h, --help              show this help
+```
+
+Pass a negative value with `=`: `--autosubmit=-1`.
+
+Exit codes: `0` done, `1` error, `2` registration is full or has closed, `3` not sent (dry run, or not confirmed).
+
+### Linux / headless
+
+With `--headless` (the default on Linux when `DISPLAY` / `WAYLAND_DISPLAY` is not set) no browser window is shown, so:
+
+- The preview is printed in the terminal.
+- If `autosubmit_delay` is `-1`, the terminal asks `type y to send` instead of waiting for a click.  
+  Without a terminal (cron, systemd, `nohup`), `--autosubmit <sec>` or `--dry-run` is required.
+- After Send, the result page is printed in the terminal.
+
+The script may wait for days before registration opens, so keep it running after you log out, e.g. with `tmux`:
+
+```bash
+tmux new -s cubingtw
+node cubingtw-auto-fill.js --headless
+# detach: Ctrl+B then D, come back: tmux attach -t cubingtw
+```
+
+Make sure the system clock is synced (`timedatectl` should show `System clock synchronized: yes`), the waiting is based on it.
 
 
