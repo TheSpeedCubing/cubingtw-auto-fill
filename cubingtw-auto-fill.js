@@ -92,6 +92,7 @@ const EVENT_IDS = [
     "3bld", "3fmc", "3oh",
     "clock", "mega", "pyra", "skewb", "sq1",
     "4bld", "5bld", "mbld",
+    "fto",
 ];
 
 async function checkFirstEvent(page) {

@@ -39,7 +39,7 @@
     - `0`: submit immediately
 
 	Events are not configurable: the script registers for one event only, the first one available in the form, in this order:  
-	`33`, `22`, `44`, `55`, `66`, `77`, `3bld`, `3fmc`, `3oh`, `clock`, `mega`, `pyra`, `skewb`, `sq1`, `4bld`, `5bld`, `mbld`
+	`33`, `22`, `44`, `55`, `66`, `77`, `3bld`, `3fmc`, `3oh`, `clock`, `mega`, `pyra`, `skewb`, `sq1`, `4bld`, `5bld`, `mbld`, `fto`
 
 	**Competitors with a WCA ID**
 	```json
