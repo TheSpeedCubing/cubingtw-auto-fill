@@ -9,50 +9,50 @@
 * 可用 headless mode
 * 可用 autoregister mode 持續報名所有比賽
 
-## How to (As a User)
+## 使用方式
 
-### Requirements
+### 系統需求
 
-- Node.js 18+
-- Windows, macOS or Linux (a desktop is not required on Linux, see [Linux / headless](#linux--headless))
+- Node.js 18 以上
+- Windows、macOS 或 Linux（Linux 不需要桌面環境，見 [Linux / headless](#linux--headless)）
 
-### Steps
+### 步驟
 
-1. Clone this repository:
+1. 下載專案：
     ```bash
     git clone https://github.com/TheSpeedCubing/cubingtw-auto-fill.git
     cd cubingtw-auto-fill
     ```
 
-2. Install dependencies:
+2. 安裝依賴套件：
     ```bash
     npm install
     npx playwright install chromium
     ```
-    On Linux, install the libraries Chromium needs as well (uses `sudo`):
+    Linux 還要安裝 Chromium 需要的函式庫（會用到 `sudo`）：
     ```bash
     npx playwright install --with-deps chromium
     ```
-3. Configuration File:
+3. 建立設定檔：
     ```bash
     cp config.json.example config.json
     ```
    
-    `event`: 
-    - for instance: `https://cubing-tw.net/event/2018TaiwanChampionship` -> `2018TaiwanChampionship`
+    `event`：比賽代號，也就是比賽網址的最後一段
+    - 例如：`https://cubing-tw.net/event/2018TaiwanChampionship` -> `2018TaiwanChampionship`
 
-    `autosubmit_delay` (optional): seconds to wait after the preview shows up before clicking `報名送出 Send！` automatically.
-    - `-1` (default): disabled, click Send yourself
-    - `0`: submit immediately
+    `autosubmit_delay`（選填）：預覽出現後，等幾秒自動按下 `報名送出 Send！`
+    - `-1`（預設）：不自動送出，由你自己按
+    - `0`：立刻送出
 
-    `events` (optional): events to register for, e.g. `"events": { "33": true, "3oh": true, "pyra": false }`
-    - every event set to `true` that the competition has is registered, the ones it doesn't have are skipped
-    - if no event is `true`, or the competition has none of them, only the first event available in the form is registered, in the order below
+    `events`（選填）：要報名的項目，例如 `"events": { "33": true, "3oh": true, "pyra": false }`
+    - 設為 `true` 且比賽有開的項目全部都會報，比賽沒有的項目會跳過
+    - 如果沒有任何項目設為 `true`，或比賽沒有你選的項目，就依下面的順序，只報第一個可報的項目
 
-	Event ids:  
+	項目代號：  
 	`33`, `22`, `44`, `55`, `66`, `77`, `3bld`, `3fmc`, `3oh`, `clock`, `mega`, `pyra`, `skewb`, `sq1`, `4bld`, `5bld`, `mbld`, `fto`
 
-	**Competitors with a WCA ID**
+	**有 WCA ID 的選手**
 	```json
 	{
 	  "event": "2018TaiwanChampionship",
@@ -67,7 +67,7 @@
 	}
 	```
 
-	**First-time competitors**
+	**首次報名的選手**
 	```json
 	{
 	  "event": "2018TaiwanChampionship",
@@ -86,32 +86,39 @@
 	}
 	```
 
-4. Run the script:  
+4. 執行：  
     ```bash
     node cubingtw-auto-fill.js
     ```
-    The script reads the registration start time from the event's `/registration` page, waits until 10 seconds before it, then keeps reloading until registration opens.  
-    If the page shows a reopen date, its start time is used instead.  
-    It stops when registration is full or has closed.
+    程式會從比賽的 `/registration` 頁面讀取報名開始時間，等到開始前 10 秒，再不斷重新整理，直到開放報名。  
+    如果頁面上有重新開放報名的時間，就改用那個時間。  
+    額滿或報名截止時會停止。
 
-### Options
+### 參數
 
 ```
 node cubingtw-auto-fill.js [options]
 
-  -c, --config <file>     config file (default: config.json)
-  -e, --event <id>        override "event" in the config
-  -a, --autosubmit <sec>  override "autosubmit_delay" in the config (-1: don't click Send)
-      --headless          run without a browser window
-                          (default on Linux when there is no display)
-      --autoregister      register for every listed competition and every new one, headless
-                          (needs an autosubmit delay of 0 or more)
-  -h, --help              show this help
+  -c, --config <file>     設定檔（預設：config.json）
+  -e, --event <id>        覆蓋設定檔的 "event"
+  -a, --autosubmit <sec>  覆蓋設定檔的 "autosubmit_delay"（-1：不自動送出）
+      --headless          不顯示瀏覽器視窗
+                          （Linux 沒有螢幕時預設開啟）
+      --autoregister      報名列表上的所有比賽和之後的新比賽，headless 執行
+                          （自動送出的秒數必須是 0 以上）
+  -h, --help              顯示說明
 ```
 
-Pass a negative value with `=`: `--autosubmit=-1`.
+負數要用 `=` 傳入：`--autosubmit=-1`
 
-Exit codes: `0` done, `1` error, `2` registration is full or has closed, `3` not sent (not confirmed), `4` failed after Send was clicked (check the registration yourself), `5` already registered.
+結束代碼：
+
+- `0`：完成
+- `1`：錯誤
+- `2`：額滿或報名已截止
+- `3`：沒有送出（沒有確認）
+- `4`：按下送出後發生錯誤，請自行確認是否報名成功
+- `5`：已經報名過
 
 ### Autoregister
 
@@ -119,32 +126,32 @@ Exit codes: `0` done, `1` error, `2` registration is full or has closed, `3` not
 node cubingtw-auto-fill.js --autoregister --autosubmit 0
 ```
 
-Checks https://cubing-tw.net/event/ every 60 seconds and, for every upcoming competition on it, starts this script in the background (headless) to wait for registration and register. `event` in the config is not used.
+每 60 秒檢查一次 https://cubing-tw.net/event/ ，並為每一場近期的比賽在背景（headless）執行本程式，等到開放後報名。不會用到設定檔的 `event`。
 
-- **Every** upcoming competition is registered and sent without asking, wherever it is held, **including those already listed when it starts**. If it has none of your `events`, the first available event is registered instead.
-- Nothing is saved. After a restart every listed competition is checked again, and skipped if you are already on its competitor list, or registration is full or has closed. A registration you cancelled is made again.
-- First-time competitors count as registered if their name is on the list.
-- If a new competition has no registration time yet, it is checked again until there is one.
-- If the script fails before Send, it is started again. After Send it never is.
-- It has to keep running, e.g. in `tmux` as shown below.
+- **所有**近期的比賽都會直接報名送出，不會先詢問，也不分地點，**包括啟動時就已經在列表上的比賽**。如果比賽沒有你在 `events` 選的項目，會改報第一個可報的項目。
+- 不會儲存任何紀錄。重新啟動後會再檢查列表上的每一場比賽，如果你已經在參賽名單上、額滿或報名已截止，就會跳過。已取消的報名會再報一次。
+- 首次報名的選手，只要參賽名單上有相同的姓名，就視為已報名。
+- 如果新比賽還沒公布報名時間，會持續檢查到公布為止。
+- 送出前失敗會自動重試，按下送出後就不會再重試。
+- 程式必須一直開著，例如放在 `tmux` 裡執行（見下方）。
 
 ### Linux / headless
 
-With `--headless` (the default on Linux when `DISPLAY` / `WAYLAND_DISPLAY` is not set) no browser window is shown, so:
+使用 `--headless` 時（Linux 沒有設定 `DISPLAY` / `WAYLAND_DISPLAY` 時預設開啟）不會顯示瀏覽器視窗，所以：
 
-- The preview is printed in the terminal.
-- If `autosubmit_delay` is `-1`, the terminal asks `type y to send` instead of waiting for a click.  
-  Without a terminal (cron, systemd, `nohup`), `--autosubmit <sec>` is required.
-- After Send, the result page is printed in the terminal.
+- 預覽會顯示在終端機。
+- 如果 `autosubmit_delay` 是 `-1`，終端機會顯示 `type y to send`，輸入 `y` 才會送出。  
+  沒有終端機時（cron、systemd、`nohup`），必須加上 `--autosubmit <sec>`。
+- 送出後，結果頁面會顯示在終端機。
 
-The script may wait for days before registration opens, so keep it running after you log out, e.g. with `tmux`:
+程式可能要等好幾天才開放報名，登出後也要讓它繼續執行，例如使用 `tmux`：
 
 ```bash
 tmux new -s cubingtw
 node cubingtw-auto-fill.js --headless
-# detach: Ctrl+B then D, come back: tmux attach -t cubingtw
+# 離開：先按 Ctrl+B 再按 D，回來：tmux attach -t cubingtw
 ```
 
-Make sure the system clock is synced (`timedatectl` should show `System clock synchronized: yes`), the waiting is based on it.
+等待時間是依照系統時鐘計算，請確認時鐘已同步（`timedatectl` 應顯示 `System clock synchronized: yes`）。
 
 
