@@ -38,7 +38,11 @@
     - `-1` (default): disabled, click Send yourself
     - `0`: submit immediately
 
-	Events are not configurable: the script registers for one event only, the first one available in the form, in this order:  
+    `events` (optional): events to register for, e.g. `"events": { "33": true, "3oh": true, "pyra": false }`
+    - every event set to `true` that the competition has is registered, the ones it doesn't have are skipped
+    - if no event is `true`, or the competition has none of them, only the first event available in the form is registered, in the order below
+
+	Event ids:  
 	`33`, `22`, `44`, `55`, `66`, `77`, `3bld`, `3fmc`, `3oh`, `clock`, `mega`, `pyra`, `skewb`, `sq1`, `4bld`, `5bld`, `mbld`, `fto`
 
 	**Competitors with a WCA ID**

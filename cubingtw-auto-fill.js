@@ -52,6 +52,27 @@ if (!config.event) {
 
 const competitor = config.competitor;
 
+const EVENT_IDS = [
+    "33", "22", "44", "55", "66", "77",
+    "3bld", "3fmc", "3oh",
+    "clock", "mega", "pyra", "skewb", "sq1",
+    "4bld", "5bld", "mbld",
+    "fto",
+];
+
+// checked up front: a typo should not surface only after registration opens
+for (const [id, wanted] of Object.entries(config.events ?? {})) {
+    if (!EVENT_IDS.includes(id)) {
+        console.error(`unknown event "${id}" in "events", expected one of: ${EVENT_IDS.join(", ")}`);
+        process.exit(EXIT_ERROR);
+    }
+    if (typeof wanted !== "boolean") {
+        console.error(`"events.${id}" must be true or false`);
+        process.exit(EXIT_ERROR);
+    }
+}
+const WANTED_EVENTS = EVENT_IDS.filter(id => config.events?.[id]);
+
 // seconds to wait after the preview shows up before clicking "報名送出 Send！", -1 to disable
 const AUTOSUBMIT_DELAY = Number(args.autosubmit ?? config.autosubmit_delay ?? -1);
 if (Number.isNaN(AUTOSUBMIT_DELAY)) {
@@ -87,16 +108,28 @@ async function fillField(page, type, selector, value) {
     console.log(`${selector} -> ${type}`);
 }
 
-const EVENT_IDS = [
-    "33", "22", "44", "55", "66", "77",
-    "3bld", "3fmc", "3oh",
-    "clock", "mega", "pyra", "skewb", "sq1",
-    "4bld", "5bld", "mbld",
-    "fto",
-];
-
-async function checkFirstEvent(page) {
+// check every wanted event the competition has, or the first available one if there is none
+async function checkEvents(page) {
     await page.waitForSelector('[id^="form_event_"]', {state: "attached"});
+
+    let checked = 0;
+    for (const id of WANTED_EVENTS) {
+        const selector = `#form_event_${id}`;
+        if (await page.locator(selector).count() === 0) {
+            console.log(`${selector} -> not in this competition, skipped`);
+            continue;
+        }
+        await page.check(selector);
+        console.log(`${selector} -> check`);
+        checked++;
+    }
+    if (checked > 0) {
+        return;
+    }
+    if (WANTED_EVENTS.length > 0) {
+        console.log("none of the wanted events are available, using the first available one.");
+    }
+
     for (const id of EVENT_IDS) {
         const selector = `#form_event_${id}`;
         if (await page.locator(selector).count() > 0) {
@@ -289,7 +322,7 @@ async function waitUntilValid(page, url, { start, end }) {
         for (const f of fields) {
             await fillField(page, f.type, f.selector, f.value);
         }
-        await checkFirstEvent(page);
+        await checkEvents(page);
 
         await page.click('#BTN_Preview');
         console.log("Preview");

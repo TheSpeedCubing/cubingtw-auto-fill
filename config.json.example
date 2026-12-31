@@ -1,6 +1,26 @@
 {
   "event": "2018TaiwanChampionship",
   "autosubmit_delay": -1,
+  "events": {
+    "33": false,
+    "22": false,
+    "44": false,
+    "55": false,
+    "66": false,
+    "77": false,
+    "3bld": false,
+    "3fmc": false,
+    "3oh": false,
+    "clock": false,
+    "mega": false,
+    "pyra": false,
+    "skewb": false,
+    "sq1": false,
+    "4bld": false,
+    "5bld": false,
+    "mbld": false,
+    "fto": false
+  },
   "competitor": {
     "wcaid": "2003BRUCH01",
     "year": "1970",
