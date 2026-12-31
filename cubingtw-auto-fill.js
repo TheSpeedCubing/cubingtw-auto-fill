@@ -1,7 +1,9 @@
 import { chromium } from "playwright";
 import fs from "fs";
 import readline from "readline/promises";
+import { fileURLToPath } from "url";
 import { parseArgs } from "util";
+import { autoregister } from "./autoregister.js";
 
 const USAGE = `Usage: node cubingtw-auto-fill.js [options]
 
@@ -12,13 +14,19 @@ Options:
       --headless          run without a browser window
                           (default on Linux when there is no display)
       --dry-run           stop at the preview, never click Send
+      --autoregister      register for every listed competition and every new one, headless
+                          (needs an autosubmit delay of 0 or more, or --dry-run)
   -h, --help              show this help
 
-Exit codes: 0 done, 1 error, 2 registration is full or has closed, 3 not sent`;
+Exit codes: 0 done, 1 error, 2 registration is full or has closed, 3 not sent,
+            4 failed after Send was clicked (check the registration yourself),
+            5 already registered`;
 
 const EXIT_ERROR = 1;
 const EXIT_UNAVAILABLE = 2;
 const EXIT_NOT_SENT = 3;
+const EXIT_SENT_UNKNOWN = 4;
+const EXIT_ALREADY_REGISTERED = 5;
 
 let args;
 try {
@@ -29,6 +37,7 @@ try {
             autosubmit: { type: "string", short: "a" },
             headless: { type: "boolean" },
             "dry-run": { type: "boolean" },
+            autoregister: { type: "boolean" },
             help: { type: "boolean", short: "h" },
         },
     }));
@@ -45,7 +54,11 @@ const config = JSON.parse(fs.readFileSync(args.config, "utf-8"));
 if (args.event) {
     config.event = args.event;
 }
-if (!config.event) {
+if (args.autoregister && args.event) {
+    console.error("--autoregister finds the events itself, it cannot be used with --event");
+    process.exit(EXIT_ERROR);
+}
+if (!config.event && !args.autoregister) {
     console.error(`"event" is missing, set it in ${args.config} or pass --event`);
     process.exit(EXIT_ERROR);
 }
@@ -83,6 +96,22 @@ if (Number.isNaN(AUTOSUBMIT_DELAY)) {
 const DRY_RUN = Boolean(args["dry-run"]);
 const HAS_DISPLAY = process.platform !== "linux" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
 const HEADLESS = args.headless || !HAS_DISPLAY;
+
+// how often --autoregister looks for new competitions, in seconds
+const AUTOREGISTER_INTERVAL = Number(config.autoregister_interval ?? 60);
+if (args.autoregister) {
+    if (!(AUTOREGISTER_INTERVAL >= 10)) {
+        console.error("autoregister_interval must be a number of seconds, at least 10");
+        process.exit(EXIT_ERROR);
+    }
+    if (AUTOSUBMIT_DELAY < 0 && !DRY_RUN) {
+        console.error("--autoregister runs unattended: set autosubmit_delay to 0 or more (or pass --autosubmit <sec> or --dry-run)");
+        process.exit(EXIT_ERROR);
+    }
+}
+
+// --autoregister starts this script with an ipc channel
+const STARTED_BY_AUTOREGISTER = Boolean(process.channel);
 
 // without a window nobody can click Send, so ask in the terminal instead
 const CONFIRM_IN_TERMINAL = HEADLESS && AUTOSUBMIT_DELAY < 0 && !DRY_RUN;
@@ -202,6 +231,43 @@ async function getRegistrationPeriod(page, url) {
     return { start: null, end: null, ...period, reopen: false, closed };
 }
 
+const COMPETITORS_TIMEOUT_MS = 5 * 1000;
+
+// true if the competitor is on the public list, which includes registrations that are not paid yet.
+// never throws: when the list can't be read, registering is better than missing the competition
+async function isAlreadyRegistered(event) {
+    try {
+        const res = await fetch(`https://cubing-tw.net/event/${event}/competitors`, {
+            signal: AbortSignal.timeout(COMPETITORS_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const html = await res.text();
+
+        if (!competitor.new) {
+            const listed = [...html.matchAll(/\/persons\/(\w+)/g)].map(m => m[1].toUpperCase());
+            return listed.includes(competitor.wcaid.trim().toUpperCase());
+        }
+
+        // without a WCA ID there is only the name, which someone else may have too, so just warn.
+        // --autoregister tries every competition again after a restart, there it has to count as registered
+        const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").toLowerCase();
+        const name = [competitor.local_name, competitor.english_name]
+            .find(n => n?.trim() && text.includes(n.trim().toLowerCase()));
+        if (name && STARTED_BY_AUTOREGISTER) {
+            console.log(`"${name}" is already on the competitor list.`);
+            return true;
+        }
+        if (name) {
+            console.log(`WARNING: "${name}" is already on the competitor list, this may be a second registration.`);
+        }
+    } catch (err) {
+        console.log(`cannot check the competitor list, going on: ${err.message}`);
+    }
+    return false;
+}
+
 async function sleepUntil(time) {
     while (true) {
         const remaining = time - Date.now();
@@ -242,7 +308,7 @@ async function waitUntilValid(page, url, { start, end }) {
     }
 }
 
-(async () => {
+async function register() {
     console.log(`event: ${config.event}, ${HEADLESS ? "headless" : "with browser window"}` +
         (DRY_RUN ? ", dry run" : AUTOSUBMIT_DELAY >= 0 ? `, auto submit after ${AUTOSUBMIT_DELAY}s` : ""));
 
@@ -256,11 +322,20 @@ async function waitUntilValid(page, url, { start, end }) {
     let exitCode = 0;
     // with a window, leave the browser open so the page can be checked or finished by hand
     let keepOpen = false;
+    let sendClicked = false;
 
     try {
         const url = `https://cubing-tw.net/event/${config.event}/registration/select`;
 
-        const period = await getRegistrationPeriod(page, `https://cubing-tw.net/event/${config.event}/registration`);
+        const [period, alreadyRegistered] = await Promise.all([
+            getRegistrationPeriod(page, `https://cubing-tw.net/event/${config.event}/registration`),
+            isAlreadyRegistered(config.event),
+        ]);
+        if (alreadyRegistered) {
+            console.log("already registered.");
+            exitCode = EXIT_ALREADY_REGISTERED;
+            return;
+        }
         if (period.closed || (period.end && period.end.getTime() <= Date.now())) {
             console.log("registration has closed." + (period.end ? ` (ended at ${formatTaiwanTime(period.end)})` : ""));
             exitCode = EXIT_UNAVAILABLE;
@@ -357,6 +432,7 @@ async function waitUntilValid(page, url, { start, end }) {
         }
 
         const before = page.url();
+        sendClicked = true;
         await page.click('#BTN_Send');
         console.log("Send");
 
@@ -371,7 +447,7 @@ async function waitUntilValid(page, url, { start, end }) {
         console.log("DONE!");
     } catch (err) {
         console.error("ERROR：", err);
-        exitCode = EXIT_ERROR;
+        exitCode = sendClicked ? EXIT_SENT_UNKNOWN : EXIT_ERROR;
         keepOpen = !HEADLESS;
     } finally {
         if (!keepOpen) {
@@ -379,4 +455,22 @@ async function waitUntilValid(page, url, { start, end }) {
         }
         process.exitCode = exitCode;
     }
-})();
+}
+
+if (args.autoregister) {
+    await autoregister({
+        script: fileURLToPath(import.meta.url),
+        configFile: args.config,
+        autosubmitDelay: AUTOSUBMIT_DELAY,
+        dryRun: DRY_RUN,
+        intervalMs: AUTOREGISTER_INTERVAL * 1000,
+        log: message => console.log(`[${formatTaiwanTime(new Date())}] ${message}`),
+    });
+} else {
+    // don't outlive --autoregister, or a restart would register twice
+    if (STARTED_BY_AUTOREGISTER) {
+        process.on("disconnect", () => process.exit(EXIT_ERROR));
+        process.channel.unref();
+    }
+    await register();
+}

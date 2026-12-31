@@ -38,6 +38,8 @@
     - `-1` (default): disabled, click Send yourself
     - `0`: submit immediately
 
+    `autoregister_interval` (optional): how often [`--autoregister`](#autoregister) looks for new competitions, in seconds (default `60`, at least `10`)
+
     `events` (optional): events to register for, e.g. `"events": { "33": true, "3oh": true, "pyra": false }`
     - every event set to `true` that the competition has is registered, the ones it doesn't have are skipped
     - if no event is `true`, or the competition has none of them, only the first event available in the form is registered, in the order below
@@ -87,6 +89,9 @@
     If the page shows a reopen date, its start time is used instead.  
     It stops when registration is full or has closed.
 
+    When it starts, it also looks for your WCA ID on the event's `/competitors` page and stops if you are already registered (paid or not).  
+    First-time competitors can only be found by name, so they just get a warning. If the page can't be read, the script goes on.
+
 ### Options
 
 ```
@@ -98,12 +103,29 @@ node cubingtw-auto-fill.js [options]
       --headless          run without a browser window
                           (default on Linux when there is no display)
       --dry-run           stop at the preview, never click Send
+      --autoregister      register for every listed competition and every new one, headless
+                          (needs an autosubmit delay of 0 or more, or --dry-run)
   -h, --help              show this help
 ```
 
 Pass a negative value with `=`: `--autosubmit=-1`.
 
-Exit codes: `0` done, `1` error, `2` registration is full or has closed, `3` not sent (dry run, or not confirmed).
+Exit codes: `0` done, `1` error, `2` registration is full or has closed, `3` not sent (dry run, or not confirmed), `4` failed after Send was clicked (check the registration yourself), `5` already registered.
+
+### Autoregister
+
+```bash
+node cubingtw-auto-fill.js --autoregister --autosubmit 0
+```
+
+Keeps watching https://cubing-tw.net/event/ and, for every upcoming competition on it, starts this script in the background (headless) to wait for registration and register. `event` in the config is not used.
+
+- **Every** upcoming competition is registered and sent without asking, wherever it is held, **including those already listed when it starts**. If it has none of your `events`, the first available event is registered instead.
+- Nothing is saved. After a restart every listed competition is checked again, and skipped if you are already on its competitor list, or registration is full or has closed. A registration you cancelled is made again.
+- First-time competitors count as registered if their name is on the list.
+- If a new competition has no registration time yet, it is checked again until there is one.
+- If the script fails before Send, it is started again. After Send it never is.
+- It has to keep running, e.g. in `tmux` as shown below.
 
 ### Linux / headless
 

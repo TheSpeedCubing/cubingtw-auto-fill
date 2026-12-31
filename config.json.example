@@ -1,6 +1,7 @@
 {
   "event": "2018TaiwanChampionship",
   "autosubmit_delay": -1,
+  "autoregister_interval": 60,
   "events": {
     "33": false,
     "22": false,
