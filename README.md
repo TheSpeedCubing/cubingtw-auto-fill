@@ -58,7 +58,7 @@
 	  "event": "2018TaiwanChampionship",
 	  "autosubmit_delay": -1,
 	  "competitor": {
-	    "wcaid": "2003BRUCH01",
+	    "wcaid": "2003BRUC01",
 	    "year": "1970",
 	    "month": "1",
 	    "day": "1",
