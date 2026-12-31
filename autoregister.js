@@ -2,11 +2,11 @@ import { spawn } from "child_process";
 import readline from "readline";
 
 const LIST_URL = "https://cubing-tw.net/event/";
+const CHECK_INTERVAL_MS = 60 * 1000;
 const FETCH_TIMEOUT_MS = 20 * 1000;
 
 const EXIT_DONE = 0;
 const EXIT_UNAVAILABLE = 2;
-const EXIT_NOT_SENT = 3;
 const EXIT_SENT_UNKNOWN = 4;
 const EXIT_ALREADY_REGISTERED = 5;
 
@@ -49,7 +49,7 @@ async function isAnnounced(event) {
  * Nothing is saved: after a restart every listed competition is tried again, and the script itself
  * stops if the competitor is already registered, or registration is full or has closed.
  */
-export async function autoregister({ script, configFile, autosubmitDelay, dryRun, intervalMs, log }) {
+export async function autoregister({ script, configFile, autosubmitDelay, log }) {
     const started = new Set();
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
         process.on(signal, () => {
@@ -65,7 +65,7 @@ export async function autoregister({ script, configFile, autosubmitDelay, dryRun
         // the ipc channel is only there for the script to notice when this process is gone, and stop too
         const child = spawn(process.execPath, [
             script, "--config", configFile, "--event", event, "--headless",
-            `--autosubmit=${autosubmitDelay}`, ...(dryRun ? ["--dry-run"] : []),
+            `--autosubmit=${autosubmitDelay}`,
         ], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
         for (const stream of [child.stdout, child.stderr]) {
             readline.createInterface({ input: stream }).on("line", line => {
@@ -79,7 +79,6 @@ export async function autoregister({ script, configFile, autosubmitDelay, dryRun
             const result = {
                 [EXIT_DONE]: "Send was clicked, check the result above",
                 [EXIT_UNAVAILABLE]: "registration is full or has closed",
-                [EXIT_NOT_SENT]: "not sent (dry run)",
                 [EXIT_SENT_UNKNOWN]: "Send was clicked but the result is unknown, CHECK IT YOURSELF",
                 [EXIT_ALREADY_REGISTERED]: "already registered",
             }[sent && code !== EXIT_DONE ? EXIT_SENT_UNKNOWN : code];
@@ -93,7 +92,7 @@ export async function autoregister({ script, configFile, autosubmitDelay, dryRun
         });
     }
 
-    log(`autoregister: checking ${LIST_URL} every ${intervalMs / 1000}s` + (dryRun ? ", dry run" : ""));
+    log(`autoregister: checking ${LIST_URL} every ${CHECK_INTERVAL_MS / 1000}s`);
 
     const seen = new Set();
     while (true) {
@@ -118,6 +117,6 @@ export async function autoregister({ script, configFile, autosubmitDelay, dryRun
                 log(`${event}: cannot check the registration time: ${err.message}`);
             }
         }
-        await new Promise(resolve => setTimeout(resolve, intervalMs));
+        await new Promise(resolve => setTimeout(resolve, CHECK_INTERVAL_MS));
     }
 }

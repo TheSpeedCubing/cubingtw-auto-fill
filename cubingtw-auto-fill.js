@@ -13,9 +13,8 @@ Options:
   -a, --autosubmit <sec>  override "autosubmit_delay" in the config (-1: don't click Send)
       --headless          run without a browser window
                           (default on Linux when there is no display)
-      --dry-run           stop at the preview, never click Send
       --autoregister      register for every listed competition and every new one, headless
-                          (needs an autosubmit delay of 0 or more, or --dry-run)
+                          (needs an autosubmit delay of 0 or more)
   -h, --help              show this help
 
 Exit codes: 0 done, 1 error, 2 registration is full or has closed, 3 not sent,
@@ -36,7 +35,6 @@ try {
             event: { type: "string", short: "e" },
             autosubmit: { type: "string", short: "a" },
             headless: { type: "boolean" },
-            "dry-run": { type: "boolean" },
             autoregister: { type: "boolean" },
             help: { type: "boolean", short: "h" },
         },
@@ -93,30 +91,21 @@ if (Number.isNaN(AUTOSUBMIT_DELAY)) {
     process.exit(EXIT_ERROR);
 }
 
-const DRY_RUN = Boolean(args["dry-run"]);
 const HAS_DISPLAY = process.platform !== "linux" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
 const HEADLESS = args.headless || !HAS_DISPLAY;
 
-// how often --autoregister looks for new competitions, in seconds
-const AUTOREGISTER_INTERVAL = Number(config.autoregister_interval ?? 60);
-if (args.autoregister) {
-    if (!(AUTOREGISTER_INTERVAL >= 10)) {
-        console.error("autoregister_interval must be a number of seconds, at least 10");
-        process.exit(EXIT_ERROR);
-    }
-    if (AUTOSUBMIT_DELAY < 0 && !DRY_RUN) {
-        console.error("--autoregister runs unattended: set autosubmit_delay to 0 or more (or pass --autosubmit <sec> or --dry-run)");
-        process.exit(EXIT_ERROR);
-    }
+if (args.autoregister && AUTOSUBMIT_DELAY < 0) {
+    console.error("--autoregister runs unattended: set autosubmit_delay to 0 or more (or pass --autosubmit <sec>)");
+    process.exit(EXIT_ERROR);
 }
 
 // --autoregister starts this script with an ipc channel
 const STARTED_BY_AUTOREGISTER = Boolean(process.channel);
 
 // without a window nobody can click Send, so ask in the terminal instead
-const CONFIRM_IN_TERMINAL = HEADLESS && AUTOSUBMIT_DELAY < 0 && !DRY_RUN;
+const CONFIRM_IN_TERMINAL = HEADLESS && AUTOSUBMIT_DELAY < 0;
 if (CONFIRM_IN_TERMINAL && !process.stdin.isTTY) {
-    console.error("running headless without a terminal: pass --autosubmit <sec> (or --dry-run), nobody can click Send");
+    console.error("running headless without a terminal: pass --autosubmit <sec>, nobody can click Send");
     process.exit(EXIT_ERROR);
 }
 
@@ -310,7 +299,7 @@ async function waitUntilValid(page, url, { start, end }) {
 
 async function register() {
     console.log(`event: ${config.event}, ${HEADLESS ? "headless" : "with browser window"}` +
-        (DRY_RUN ? ", dry run" : AUTOSUBMIT_DELAY >= 0 ? `, auto submit after ${AUTOSUBMIT_DELAY}s` : ""));
+        (AUTOSUBMIT_DELAY >= 0 ? `, auto submit after ${AUTOSUBMIT_DELAY}s` : ""));
 
     const browser = await chromium.launch({ headless: HEADLESS });
     const context = await browser.newContext({ 
@@ -409,11 +398,6 @@ async function register() {
         await page.waitForSelector('#BTN_Send', {state: "visible"});
         await printText(page.locator('#Preview_main'), "preview");
 
-        if (DRY_RUN) {
-            console.log("dry run: Send was not clicked.");
-            exitCode = EXIT_NOT_SENT;
-            return;
-        }
         if (AUTOSUBMIT_DELAY >= 0) {
             console.log(`auto submit in ${AUTOSUBMIT_DELAY} second(s)...`);
             await page.waitForTimeout(AUTOSUBMIT_DELAY * 1000);
@@ -462,8 +446,6 @@ if (args.autoregister) {
         script: fileURLToPath(import.meta.url),
         configFile: args.config,
         autosubmitDelay: AUTOSUBMIT_DELAY,
-        dryRun: DRY_RUN,
-        intervalMs: AUTOREGISTER_INTERVAL * 1000,
         log: message => console.log(`[${formatTaiwanTime(new Date())}] ${message}`),
     });
 } else {
